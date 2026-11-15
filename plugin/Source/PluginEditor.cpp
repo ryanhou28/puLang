@@ -209,11 +209,17 @@ void PulangLiveEditor::timerCallback()
         colour = colours::dim;
         headline = "Printed: the region on this track plays " + s.playingPart;
         lines = {};
-        if (s.printedBuild.isNotEmpty() && s.build.isNotEmpty() && s.printedBuild != s.build)
+        const bool stale = s.printedBuild.isNotEmpty() && s.build.isNotEmpty() && s.printedBuild != s.build;
+        if (stale)
+        {
+            colour = colours::warn;
             lines << "The song has changed since this part was printed. Drag again to print\n"
                      "the new version, or go Live to hear it from puLang.";
+        }
         else
+        {
             lines << "Live plays the song from puLang again; drag again to reprint.";
+        }
 
         if (s.reading == 1)
         {
@@ -229,7 +235,8 @@ void PulangLiveEditor::timerCallback()
         {
             headline = "Sending what the region played to the song...";
         }
-        if (s.pullResult.isNotEmpty())
+        // What the last reading kept, until the song moves on from it
+        if (s.pullResult.isNotEmpty() && (s.pullFailed || ! stale))
         {
             if (s.pullFailed)
                 colour = colours::bad;
