@@ -14,8 +14,11 @@ typo in the song never silences a playing loop.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import traceback
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -90,8 +93,9 @@ class LiveSong:
         self._parts: dict[str, Any] | None = None
         self._error: str | None = None
         self._version = 0
-        # Names the compile the parts came from, across servers: a plugin that outlives
-        # one `pulang serve` must not take another song's first compile for its own
+        # Names what the parts were compiled from, across servers: a plugin that outlives
+        # one `pulang serve` must not take another song's first compile for its own, and
+        # a song saved again unchanged (or rewritten by a checkout) is still the same song
         self._build = ""
         self._pulling = threading.Lock()
 
@@ -103,16 +107,29 @@ class LiveSong:
         """Changes whenever what a plugin should play might have. Cheap: no compile."""
         return ":".join(f"{t:.6f}" for t in self._files())
 
+    def _content(self) -> str:
+        """
+        The song and its overrides by what they say, not when or how they were written: an
+        overrides file with nothing in it is no overrides file.
+        """
+        digest = hashlib.sha256(str(self.path.resolve()).encode())
+        digest.update(b"\0" + self.path.read_bytes())
+        overrides = asdict(self.state.load_overrides())
+        if any(overrides.values()):
+            digest.update(b"\0" + json.dumps(overrides, sort_keys=True).encode())
+        return f"{self.path.name}@{digest.hexdigest()[:16]}"
+
     def current(self) -> dict[str, Any]:
         """The parts for the files as they are now, compiling if they changed."""
         with self._guard:
             files = self._files()
             if files != self._compiled_for:
                 try:
+                    content = self._content()
                     self._parts = compile_parts(self.path)
                     self._error = None
                     self._version += 1
-                    self._build = f"{self.path.resolve()}@" + ":".join(f"{t:.6f}" for t in files)
+                    self._build = content
                 except Exception:  # noqa: BLE001 — keep playing the last song that compiled
                     self._error = traceback.format_exc(limit=6)
                 self._compiled_for = files

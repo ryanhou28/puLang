@@ -59,10 +59,12 @@ in the song's `overrides.json`, the same edits `pulang pull` keeps from kaiDAW:
 | A note moved (up to an eighth), lengthened, re-velocitied, or given a new pitch at the same time | an edit of that note, at its location |
 | A note of the song that was not heard | a deletion |
 | A note the song does not have | a drawn note, in its section's clip |
-| A note put back where one was deleted | the deletion undone |
 
 Only the bars that were played are compared, so a whole song need not be played to read
-one bar. A note the DAW restarts where playback begins (it chases held notes) and a note it
+one bar. Their note edits are rewritten from the reading, against the song's source: whatever
+they said before, they now say exactly how the region differs from the source there, so
+undoing a change in the region and reading it again leaves no edit behind. Notes near each
+other are paired as a whole, so a transposed chord keeps its voices. A note the DAW restarts where playback begins (it chases held notes) and a note it
 cuts where playback stops or a cycle turns are not read as edits. The window reports what
 was kept. A song changed since the part was printed is refused: print again, then edit.
 
@@ -142,6 +144,12 @@ channel strip peaking between -11 and -8 dB) while Logic cycled; and an edit sav
 reached the playing plugin, recompiled in 0.36 s. A plugin that outlives one `pulang serve`
 picks up the next server's song, because each compile is named by the song's path and file
 times rather than a count.
+
+Reading edits back was tried on the printed piano: with the region's Transpose at +2, a
+reading of the whole song kept 90 edits, each the same note two semitones up, and the song
+then played exactly what the region did; with Transpose back at 0, the next reading reported
+no edits and left `overrides.json` empty. Reading a stretch from bar 4 kept edits for those
+bars only.
 
 Printing was tried the same way: dragging the piano's handle onto its track made a region
 named `piano` from bar 1 to bar 14, the plugin switched itself to Printed, and the region

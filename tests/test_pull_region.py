@@ -71,19 +71,18 @@ def test_edits_in_the_region_become_edits_of_the_song(song_path):
     assert sum(len(v) for v in overrides.added.values()) == 1
     assert notes_of(song_path, "bass") == notes_of(song_path, "bass")  # untouched
 
-    # Reading the same region again changes nothing
+    # Reading the same region again finds the same edits, and changes nothing
+    kept = SongState.beside(song_path).load_overrides()
     again = pull_region(song_path, "lead", heard(played), everything(song_path))
-    assert again.edits == 0 and again.unchanged == len(played)
+    assert again.edits == 4 and not again.saved
+    assert SongState.beside(song_path).load_overrides() == kept
 
-    # And a region put back as the source had it takes every edit back out
+    # And a region put back as the source had it leaves no edit behind
     undo = pull_region(song_path, "lead", heard(lead), everything(song_path))
-    assert undo.edits == 4
+    assert undo.edits == 0 and undo.saved
     assert sorted(notes_of(song_path, "lead")) == sorted(lead)
     overrides = SongState.beside(song_path).load_overrides()
-    assert not overrides.notes or all(
-        e.get("note") == e.get("base") for e in overrides.notes.values()
-    )
-    assert not overrides.added
+    assert not overrides.notes and not overrides.added
 
 
 def test_a_new_pitch_at_the_same_time_is_the_same_note_edited(song_path):
@@ -147,3 +146,96 @@ def test_a_region_printed_from_an_older_song_is_refused(song_path):
         }
     )
     assert answer["ok"] and answer["changed"] == answer["removed"] == answer["added"] == 0
+
+
+CHORDS = """
+from pypulang import *
+
+with piece(tempo=96, key="A minor", title="chords") as song:
+    a = song.section("a", bars=2)
+    a.chart("Fmaj9 | E7#9")
+    a.track("piano", role=Role.HARMONY).events(
+        [(0, 1/4, p, 70) for p in (57, 60, 64, 67)] + [(1/2, 1/4, p, 66) for p in (56, 62, 67, 71)]
+    )
+    song.form([a])
+"""
+
+
+def test_a_transposed_chord_is_its_notes_changed_not_some_deleted_and_drawn(tmp_path):
+    path = tmp_path / "chords.py"
+    path.write_text(CHORDS)
+    piano = notes_of(path, "piano")
+    up = [[s, d, p + 2, v] for s, d, p, v in piano]
+    report = pull_region(path, "piano", heard(up), everything_of(path, "piano"))
+    assert (len(report.moved), len(report.removed), len(report.added)) == (8, 0, 0)
+    assert sorted(notes_of(path, "piano")) == sorted(up)
+
+
+def everything_of(path, part):
+    end = max(s + d for s, d, _, _ in notes_of(path, part))
+    return [[0, end]]
+
+
+NUDGED = """
+from pypulang import *
+
+with piece(tempo=96, key="A minor", title="nudged") as song:
+    a = song.section("a", bars=1)
+    a.chart("Fmaj9")
+    a.track("piano", role=Role.HARMONY).events(
+        [(0, 1/4, 60, 70), (1/1280, 1/4, 64, 70), (0, 1/4, 67, 70), (3/3840, 1/4, 69, 70)]
+    )
+    song.form([a])
+"""
+
+
+def test_a_transposed_chord_with_humanized_starts_keeps_its_voices(tmp_path):
+    # G and A start 3 ticks apart: up a whole step, the old G becomes an A beside the old A,
+    # which nearest-first pairing took for the A moved, leaving a G deleted and a B drawn
+    path = tmp_path / "nudged.py"
+    path.write_text(NUDGED)
+    piano = notes_of(path, "piano")
+    up = [[s, d, p + 2, v] for s, d, p, v in piano]
+    report = pull_region(path, "piano", heard(up), everything_of(path, "piano"))
+    assert (len(report.moved), len(report.removed), len(report.added)) == (4, 0, 0)
+    assert sorted(notes_of(path, "piano")) == sorted(up)
+
+
+def test_a_note_restarted_at_the_start_of_a_transposed_region_is_not_an_edit(tmp_path):
+    path = tmp_path / "chords.py"
+    path.write_text(CHORDS)
+    piano = notes_of(path, "piano")
+    up = [[s, d, p + 2, v] for s, d, p, v in piano]
+    # Playback began inside the first chord: the DAW restarts its notes there, transposed
+    begin = 240
+    restarted = [[begin, s + d - begin, p, v] for s, d, p, v in up if s < begin]
+    later = [n for n in up if n[0] >= begin]
+    report = pull_region(path, "piano", heard(restarted + later), [[begin, 3840]])
+    assert report.ignored == 4 and not report.added
+    assert len(report.moved) == 4  # the second chord, read as transposed
+
+
+def test_tangled_edits_from_an_earlier_reading_are_rewritten_plainly(tmp_path):
+    # Edits that cancel out (one voice edited onto another's note, that note deleted, and a
+    # drawn note in its place) play the source but say something else. Reading the source
+    # back in those bars leaves nothing.
+    path = tmp_path / "nudged.py"
+    path.write_text(NUDGED)
+    piano = notes_of(path, "piano")
+    state = SongState.beside(path)
+    from pypulang.pull_region import expected_notes
+
+    overrides = state.load_overrides()
+    rows, clips, _ = expected_notes(path, "piano", overrides)
+    g, a = (next(r for r in rows if r.note[0] == p) for p in (67, 69))
+    overrides.notes[a.loc] = {"note": list(g.note), "base": list(a.note)}
+    overrides.notes[g.loc] = {"deleted": True, "base": list(g.note)}
+    clip = a.clip
+    overrides.added[clip] = [{"key": f"{clip}/added/{a.note[1]}:69:0", "note": list(a.note)}]
+    state.save_overrides(overrides)
+    assert sorted(notes_of(path, "piano")) == sorted(piano)  # it plays the source
+
+    report = pull_region(path, "piano", heard(piano), everything_of(path, "piano"))
+    assert report.edits == 0 and report.saved
+    overrides = state.load_overrides()
+    assert not overrides.notes and not overrides.added
