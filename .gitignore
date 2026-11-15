@@ -25,7 +25,7 @@ wheels/
 *.egg
 
 # Virtual environments
-.venv/
+.venv*/
 venv/
 ENV/
 env/
@@ -64,3 +64,6 @@ Thumbs.db
 
 # Drum kits built by scripts/get_drum_samples.py; their sources say where they come from.
 examples/songs/samples/
+
+# Editor indexes
+.cache/

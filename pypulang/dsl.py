@@ -559,6 +559,44 @@ class TrackBuilder:
         self._content = Notes(notes=ir_notes)
         return self
 
+    def events(self, event_list: list[tuple[Any, ...]]) -> TrackBuilder:
+        """
+        Set literal notes, each at its own time: the escape hatch for a part written as
+        events, where notes overlap or every note has its own velocity (a rolled chord,
+        a kit of drums on one track, a part brought in from a MIDI file).
+
+        Args:
+            event_list: `(start, duration, pitch)` or `(start, duration, pitch,
+                velocity)`. Start and duration are note values, as everywhere in the
+                DSL: 1/4 is a quarter note, so a start of 3/4 is the fourth beat of
+                a 4/4 section. Start counts from the section's start.
+
+        Example:
+            track.events([(0, 1/2, C4, 80), (0, 1/2, E4, 72), (1/8, 3/8, G4, 76)])
+        """
+        ir_notes: list[Note] = []
+        for item in event_list:
+            if len(item) == 3:
+                start, duration, pitch = item
+                velocity = None
+            elif len(item) == 4:
+                start, duration, pitch, velocity = item
+            else:
+                raise ValueError(
+                    f"Invalid event: {item}. Expected (start, duration, pitch[, velocity])."
+                )
+            ir_notes.append(
+                Note(
+                    pitch=int(pitch),
+                    duration=note_value_to_beats(duration),
+                    velocity=None if velocity is None else int(velocity),
+                    offset=note_value_to_beats(start),
+                )
+            )
+        ir_notes.sort(key=lambda n: (n.offset, n.pitch))
+        self._content = Notes(notes=ir_notes)
+        return self
+
     def line(self, text: str, velocity: int | None = None) -> TrackBuilder:
         """
         Set literal notes from melody notation. See `pypulang.lines`.

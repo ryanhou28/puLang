@@ -43,6 +43,7 @@ from pypulang.context_patterns import CONTEXT_PATTERNS
 from pypulang.harmony import parse_chart, parse_chord_symbol
 from pypulang.inspector import ClipView, Model, NoteChain
 from pypulang.ir.intent import Key
+from pypulang.live import LiveSong
 from pypulang.motifs import parse_motif, parse_phrase
 from pypulang.panel import Lines, agent_html, fold_html, runs_html, song_html
 from pypulang.patterns import PATTERN_REGISTRY
@@ -70,6 +71,8 @@ class Companion:
         self._read_at: dict[str, tuple[float, ...]] = {}
         self._folding: tuple[tuple[float, ...], str] | None = None
         self.agent = Agent(self.path, on_done=self._agent_done)
+        # The parts as a puLang plugin in a DAW plays them (see pypulang/live.py)
+        self.live = LiveSong(self.path)
         # Compiles for the compose view, by the song file's time and the edits applied
         self._compiled: OrderedDict[tuple[Any, ...], CompileResult] = OrderedDict()
         self._running: dict[tuple[Any, ...], threading.Event] = {}
@@ -958,6 +961,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(
                     200, json.dumps({"stamp": self.companion._stamp_now()}), "application/json"
                 )
+            elif url.path == "/live/stamp":
+                self._json({"stamp": self.companion.live.stamp()})
+            elif url.path == "/live/part":
+                self._json(self.companion.live.part(query.get("name", "")))
+            elif url.path == "/live/song":
+                self._json(self.companion.live.current())
             elif url.path == "/health":
                 self._send(
                     200,
@@ -975,6 +984,12 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers.get("content-length", 0))
         raw = self.rfile.read(length).decode()
+        if self.path == "/live/pull":
+            try:
+                self._json(self.companion.live.pull(json.loads(raw or "{}")))
+            except Exception:  # noqa: BLE001 — the plugin shows what broke
+                self._json({"ok": False, "error": traceback.format_exc(limit=4)}, 500)
+            return
         if self.path.startswith("/compose/"):
             try:
                 body = json.loads(raw or "{}")
