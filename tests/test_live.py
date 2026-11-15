@@ -157,3 +157,23 @@ def test_a_build_names_its_song_and_files_not_just_a_count(song_path, tmp_path):
     song_path.write_text("this is not python")
     _touch(song_path, 2)
     assert live.current()["build"] == good
+
+
+def test_a_song_saved_again_unchanged_is_the_same_build(song_path):
+    # A checkout or an editor can write the song again without changing it: a part printed
+    # from it is still the song's, so the build must not move
+    live = LiveSong(song_path)
+    first = live.current()
+    song_path.write_text(song_path.read_text())
+    _touch(song_path, 2)
+    again = live.current()
+    assert again["stamp"] != first["stamp"] and again["build"] == first["build"]
+    assert LiveSong(song_path).current()["build"] == first["build"]  # and across servers
+
+
+def test_an_empty_overrides_file_is_no_overrides_file(song_path):
+    live = LiveSong(song_path)
+    without = live.current()["build"]
+    state = SongState.beside(song_path)
+    state.save_overrides(state.load_overrides())  # written, with nothing in it
+    assert LiveSong(song_path).current()["build"] == without
