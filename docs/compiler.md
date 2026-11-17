@@ -50,6 +50,8 @@ pulang render song.py -o song.wav    # bounce it
 pulang stems song.py -o stems/       # bounce each track alone, and measure them
 pulang save song.py 'C:\songs\x.kaidaw'
 pulang watch song.py                 # push on every save
+pulang serve song.py                 # the companion page beside kaiDAW, and the hub players read
+pulang play song.py --loop drop:hook # hear it in a browser, looping, as you edit and save
 
 pulang variations song.py            # each site's alternatives, and which is picked
 pulang propose song.py "chorus hook" hook-b 'motif/hook:notes=3/4 2/8 1 ...'
@@ -109,6 +111,8 @@ changes what every track in that section plays, and nothing else has to be told.
 | `song.section("outro", bars=4, tempo=110)` | A section's own tempo. One without plays at the piece's, so it is back "a tempo". |
 | `outro.ritardando(to=96, bars=2)`, `.accelerando(...)`, `.fermata(4, beat=0, hold=3)` | The tempo moving inside a section. See [Tempo](#tempo). |
 | `section.fill("tom run", beats=2, keep=("pedal",))` | A drum fill at the section's end, or `every=4` bars. See [Fills](#fills). |
+| `section.mark("hook", bars=(9, 16))` | A rehearsal mark: a named stretch of the section that players loop and play from (`pulang play song.py --loop drop:hook`). |
+| `section.phrases(4)`, `.phrases(4, 4, 8)` | Phrase lengths in bars, where a playing loop may take an edit. Fours when not said. |
 | `hits(cell="x-.x-.x.")` | The voicing on a rhythm: stabs, pads, written-out comping. |
 | `riff(cell=..., degrees="1 5 b7 1'")` | A line in chord degrees, so it follows the changes. |
 | `walking_bass`, `comp`, `solo_line` | Generators that see the chord, the next chord, and the bar. |
@@ -459,6 +463,13 @@ The page follows the song file: save it in an editor and the view redraws. The s
 [Verovio](https://www.verovio.org) (`pip install pypulang[notation]`); triplets are drawn
 rounded to the nearest sixteenth for now, and drum parts have no staff.
 
+Opened in a plain browser instead (`pulang play song.py`, or `pulang serve song.py` and
+`http://127.0.0.1:8950/compose`), the same page keeps its own time and plays the song with a
+sketch player in the browser: a bar ruler under the map to drag a loop on or click to play
+from, solo and mute, a sound per part by role, and an edit saved in the song file swapped in
+at the next bar without stopping. [projections.md](projections.md) has the whole loop and
+the contract every player reads.
+
 ## Variations
 
 A variation is an alternative for one place in a song: a named bundle of the edits above,
@@ -652,6 +663,7 @@ What exists and is tested:
 | Agent tools | Describe, IR, review, edit, propose, pick, render, audition, over a JSON CLI and an MCP server |
 | Audio | Files on tracks per section, and samplers with files on keys, imported into kaiDAW's pool |
 | Review | Melody against harmony, ranges, parallels |
+| Listening | `pulang play` and the compose page in a browser: a sketch player, loops by bar, section or rehearsal mark, compile on save, changes swapped in at the next bar, phrase or pass ([projections.md](projections.md)) |
 
 Not built, and described elsewhere in these docs:
 

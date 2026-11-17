@@ -17,11 +17,14 @@ with piece(tempo=132, key="C major", title="Blue") as song:
 
 ```sh
 pulang ir song.py --stage score     # read the IR at any stage
+pulang play song.py --loop chorus   # hear it in a browser, looping, while you edit and save
 pulang push song.py                 # make kaiDAW hold the song
 pulang render song.py -o song.wav   # bounce it
 ```
 
 [docs/compiler.md](docs/compiler.md) explains how it works and how to use it.
+[docs/projections.md](docs/projections.md) is the edit-and-hear loop: the browser viewer and
+sketch player, and the contract every player reads.
 [examples/songs](examples/songs) has two complete songs: Slow Orbit, jazz fusion in D dorian
 with a section in 7/8, and Afterglow, future bass in Ab.
 

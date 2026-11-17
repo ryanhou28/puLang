@@ -61,6 +61,8 @@ Thumbs.db
 
 # A song's lock file names objects in one local project. Its overrides are part of the song.
 **/*.pulang/lock.json
+# Where a listener left the loop, solo and mute: local, never part of the song.
+**/*.pulang/session.json
 
 # Drum kits built by scripts/get_drum_samples.py; their sources say where they come from.
 examples/songs/samples/

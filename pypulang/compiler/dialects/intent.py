@@ -118,11 +118,14 @@ class SectionOp(IRDLOperation):
     meter = opt_prop_def(MeterAttr)
     tempo = opt_prop_def(FloatAttr)
     derived_from = opt_prop_def(StringAttr)
+    marks = opt_prop_def(DictionaryAttr)
+    phrases = opt_prop_def(ArrayAttr)
     body = region_def("single_block")
     traits = traits_def(NoTerminator())
     assembly_format = (
         "$section `bars` $bars (`key` $key^)? (`meter` $meter^)? (`tempo` $tempo^)? "
-        "(`from` $derived_from^)? attr-dict-with-keyword $body"
+        "(`from` $derived_from^)? (`marks` $marks^)? (`phrases` $phrases^)? "
+        "attr-dict-with-keyword $body"
     )
 
     def __init__(
@@ -134,6 +137,8 @@ class SectionOp(IRDLOperation):
         ops: Sequence[IRDLOperation],
         tempo: float | None = None,
         derived_from: str | None = None,
+        marks: dict[str, tuple[int, int]] | None = None,
+        phrases: Sequence[int] | None = None,
     ):
         props: dict[str, Attribute] = {
             "section": StringAttr(section),
@@ -147,7 +152,31 @@ class SectionOp(IRDLOperation):
             props["tempo"] = float_attr(tempo)
         if derived_from is not None:
             props["derived_from"] = StringAttr(derived_from)
+        if marks:
+            props["marks"] = DictionaryAttr(
+                {
+                    name: ArrayAttr([IntegerAttr(first, i64), IntegerAttr(last, i64)])
+                    for name, (first, last) in marks.items()
+                }
+            )
+        if phrases:
+            props["phrases"] = ArrayAttr([IntegerAttr(n, i64) for n in phrases])
         super().__init__(properties=props, regions=[Region(Block(ops))])
+
+    def mark_list(self) -> dict[str, tuple[int, int]]:
+        """Each rehearsal mark: its first and last bar, counted from 1 in the section."""
+        if self.marks is None:
+            return {}
+        return {
+            name: (span.data[0].value.data, span.data[1].value.data)  # type: ignore[attr-defined]
+            for name, span in self.marks.data.items()
+        }
+
+    def phrase_list(self) -> list[int]:
+        """The section's phrase lengths in bars, as written (empty when it names none)."""
+        if self.phrases is None:
+            return []
+        return [a.value.data for a in self.phrases.data]  # type: ignore[attr-defined]
 
     def harmony(self) -> HarmonyOp | None:
         for op in self.body.block.ops:

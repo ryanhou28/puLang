@@ -755,6 +755,9 @@ class SectionBuilder:
         self._tempo_changes: list[TempoChange] = []
         # The section this one was made from by `transform`, if any
         self._derived_from: str | None = None
+        # Musical structure players refer to by name: rehearsal marks and phrase lengths
+        self._marks: dict[str, tuple[int, int]] = {}
+        self._phrases: list[int] = []
         # The call that made the section, and the one that set its harmony
         self._origins: dict[str, Origin] = {}
 
@@ -897,6 +900,8 @@ class SectionBuilder:
             key=transposed_key(key, transpose) if transpose else self._key,
             time_sig=self._time_signature,
         )
+        section._marks = dict(self._marks)
+        section._phrases = list(self._phrases)
         if not include_content:
             return section
         changes = self._harmony.changes
@@ -1083,6 +1088,48 @@ class SectionBuilder:
         )
         return self
 
+    def mark(self, name: str, bars: tuple[int, int] | int) -> SectionBuilder:
+        """
+        Name a stretch of this section, as a rehearsal letter names a place in a score.
+
+        A player refers to it by name: `pulang play song.py --loop drop:hook` loops it,
+        and the viewer draws it on the bar ruler. It says nothing about sound or how
+        often to hear it; it is where the music is.
+
+        Args:
+            name: What players call it, unique in the section
+            bars: Its first and last bar, counted from 1 in the section, or one bar
+
+        Example:
+            drop.mark("hook", bars=(1, 8))
+        """
+        first, last = (bars, bars) if isinstance(bars, int) else bars
+        if not 1 <= first <= last <= self._bars:
+            raise ValueError(
+                f"{self._name}: mark {name!r} over bars {first} to {last} does not fit in "
+                f"{self._bars} bars"
+            )
+        if not name or ":" in name or "#" in name:
+            raise ValueError(f"{self._name}: a mark's name cannot be empty or hold ':' or '#'")
+        self._marks[name] = (int(first), int(last))
+        return self
+
+    def phrases(self, *lengths: int) -> SectionBuilder:
+        """
+        Say how this section's bars group into phrases.
+
+        One length repeats (`phrases(4)` is a phrase every four bars); several are taken
+        in order and then repeated. A live player can land an edit at the next phrase
+        instead of mid-phrase. A section that says nothing is read in fours.
+
+        Example:
+            verse.phrases(4, 4, 8)
+        """
+        if not lengths or any(int(n) < 1 for n in lengths):
+            raise ValueError(f"{self._name}: phrase lengths are whole bars, at least 1")
+        self._phrases = [int(n) for n in lengths]
+        return self
+
     def _to_ir(self) -> Section:
         """Convert to IR Section object."""
         return Section(
@@ -1098,6 +1145,8 @@ class SectionBuilder:
             tempo=self._tempo,
             tempo_changes=list(self._tempo_changes),
             derived_from=self._derived_from,
+            marks=dict(self._marks),
+            phrases=list(self._phrases),
         )
 
 

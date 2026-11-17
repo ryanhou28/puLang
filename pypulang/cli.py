@@ -16,6 +16,7 @@ The `pulang` command.
     pulang stems song.py -o stems/        Bounce each track alone, and measure them
     pulang watch song.py                  Push every time the file is saved
     pulang serve song.py                  Show the IR beside kaiDAW, and edit it there
+    pulang play song.py --loop drop:hook  Hear it in a browser, and loop a stretch as you edit
     pulang variations song.py             List each site's alternatives and which is picked
     pulang propose song.py SITE NAME EDIT Keep an alternative, such as motif/hook:notes="..."
     pulang pick song.py SITE NAME         Choose one, or "source"
@@ -180,6 +181,145 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     client = None if args.offline else _client(args)
     serve(args.song, client, args.listen)
+    return 0
+
+
+def _http(url: str, body: dict | None = None, timeout: float = 30.0) -> dict | None:
+    """GET (or POST `body` as JSON) and read the JSON answer; None when nothing answers."""
+    import urllib.error
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(
+        url, data=data, headers={"content-type": "application/json"} if data else {}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            return json.loads(answer.read())
+    except urllib.error.HTTPError as error:
+        try:
+            return json.loads(error.read() or b"{}")
+        except ValueError:  # a server from before these routes answers 404 in plain text
+            return {"error": f"{url} answered {error.code} {error.reason}: is it an older pulang?"}
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def _play_request(args: argparse.Namespace, song: dict) -> tuple[dict, str]:
+    """What `pulang play` asks of the session, and how to say it."""
+    from pypulang.session import describe, resolve
+
+    if args.stop:
+        return {"playing": False}, "Stopped"
+    changes: dict = {"playing": True, "cue": True}
+    said = "Playing"
+    loop = args.loop
+    if args.bars:
+        start, end = resolve(args.bars, song)
+        if isinstance(loop, str):
+            raise ValueError("--bars names the loop already: use --bars A-B --loop")
+        if loop:
+            changes.update(loop=[start, end], at=start)
+            said = f"Looping {describe(song, start, end)}"
+        else:
+            changes.update(loop=None, at=start, until=end)
+            said = f"Playing {describe(song, start, end)} once"
+    elif isinstance(loop, str):
+        start, end = resolve(loop, song)
+        changes.update(loop=[start, end], at=start)
+        said = f"Looping {loop} ({describe(song, start, end)})"
+    elif loop:
+        changes.update(loop=[0, song["end"]], at=0)
+        said = "Looping the whole song"
+    if args.from_:
+        start, _ = resolve(args.from_, song)
+        changes["at"] = start
+        if not loop and not args.bars:
+            changes["loop"] = None
+            said = f"Playing from {args.from_} ({describe(song, start, start + 1)})"
+        else:
+            said += f", from {args.from_}"
+    if args.swap:
+        changes["swap"] = args.swap
+    for field in ("solo", "mute"):
+        names = getattr(args, field)
+        if names is not None:
+            parts = [n for n in names.split(",") if n]
+            unknown = [n for n in parts if n not in song["parts"]]
+            if unknown:
+                raise ValueError(
+                    f"no part {', '.join(unknown)}: the song has {', '.join(sorted(song['parts']))}"
+                )
+            changes[field] = parts
+            said += f"; {field} {', '.join(parts) or 'none'}"
+    return changes, said
+
+
+def cmd_play(args: argparse.Namespace) -> int:
+    """
+    Hear the song in a browser while editing it: the compose page and its sketch player,
+    served by `pulang serve` (started here if it is not running), told what to play.
+    """
+    import threading
+    import webbrowser
+
+    base = f"http://127.0.0.1:{args.listen}"
+    health = _http(base + "/health", timeout=2)
+    server = None
+    if health is not None:
+        if (
+            Path(health.get("file") or health.get("song", "")).resolve()
+            != Path(args.song).resolve()
+        ):
+            print(
+                f"error: port {args.listen} is serving {health.get('song')}; "
+                "stop it or pass --listen with another port",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        from pypulang.serve import make_server
+
+        server = make_server(args.song, None, args.listen)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    live = _http(base + "/live/song", timeout=120) or {}
+    if not live.get("song"):
+        print(f"error: the song does not compile:\n{live.get('error', '')}", file=sys.stderr)
+        if server is None:
+            return 1
+    elif "bars" not in live["song"]:
+        print(
+            f"error: the pulang serve on port {args.listen} is older than pulang play: restart it",
+            file=sys.stderr,
+        )
+        return 1
+    else:
+        try:
+            changes, said = _play_request(args, live["song"])
+        except ValueError as problem:
+            print(f"error: {problem}", file=sys.stderr)
+            return 1
+        answer = _http(base + "/live/session", {"by": "cli", **changes}) or {}
+        if answer.get("error"):
+            print(f"error: {answer['error']}", file=sys.stderr)
+            return 1
+        print(said)
+    page = base + "/compose"
+    listening = (health or {}).get("listeners", 0)
+    if server is None:
+        if listening:
+            return 0
+        print(f"No page is open: {page}")
+    if not args.no_open:
+        webbrowser.open(page)
+    if server is None:
+        return 0
+    print(f"Serving {args.song} at {page}. Edit the song and save; Ctrl-C to stop.")
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        server.shutdown()
     return 0
 
 
@@ -431,6 +571,26 @@ def main(argv: list[str] | None = None) -> int:
     serve_cmd.add_argument(
         "--offline", action="store_true", help="Edit the song without pushing to kaiDAW"
     )
+    play_cmd = command("play", cmd_play, "Hear the song in a browser while editing it")
+    play_cmd.add_argument(
+        "--loop",
+        nargs="?",
+        const=True,
+        default=None,
+        help="Loop a stretch: drop, drop#2, drop:hook, 5-8; alone, the whole song",
+    )
+    play_cmd.add_argument(
+        "--from", dest="from_", metavar="WHERE", help="Play from here: a bar (25) or a place"
+    )
+    play_cmd.add_argument("--bars", help="Bars A-B: played once, or looped with --loop")
+    play_cmd.add_argument(
+        "--swap", choices=("bar", "phrase", "loop", "now"), help="Where a saved edit lands"
+    )
+    play_cmd.add_argument("--solo", help="Parts to hear alone, by name: lead,bass ('' for none)")
+    play_cmd.add_argument("--mute", help="Parts to silence, by name ('' for none)")
+    play_cmd.add_argument("--stop", action="store_true", help="Stop playing")
+    play_cmd.add_argument("--listen", type=int, default=8950, help="pulang serve's port")
+    play_cmd.add_argument("--no-open", action="store_true", help="Don't open a browser")
     drop = command("drop", cmd_drop, "Forget one edit")
     drop.add_argument("location")
     fold_cmd = command("fold", cmd_fold, "Write the edits into the song's source")

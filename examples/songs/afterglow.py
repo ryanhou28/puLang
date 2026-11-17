@@ -4,6 +4,10 @@ Afterglow: future bass in Ab, 150 bpm, drums in half time.
 Compile and listen:
 
     pulang render examples/songs/afterglow.py -o afterglow.wav
+
+Or hear it in a browser while editing it, looping the drop's hook:
+
+    pulang play examples/songs/afterglow.py --loop drop:hook
 """
 
 from pypulang import *
@@ -96,6 +100,7 @@ with piece(tempo=150, key="Ab major", title="Afterglow") as song:
 
     drop = song.section("drop", bars=16)
     drop.chart(LOOP)
+    drop.mark("hook", bars=(1, 8))
     stabs(drop)
     sub(drop, cell="x-----x---x-----")
     drums(drop, kick="x.....x...x.....")
@@ -113,6 +118,7 @@ with piece(tempo=150, key="Ab major", title="Afterglow") as song:
 
     drop2 = song.section("drop2", bars=16)
     drop2.chart(LOOP + " | " + TURN)
+    drop2.mark("hook", bars=(1, 8))
     stabs(drop2, cell="x-.x-.x-.x-.x.x.")
     sub(drop2, cell="x-----x---x---x-")
     drums(drop2, kick="x.....x...x..x..", hat="x.xxx.x.x.xxx.xx", level=104)

@@ -26,6 +26,16 @@
   Inside kaiDAW the page talks to it with postMessage: kaiDAW sends the transport
   and the project's revision, and the page asks it to play, stop, loop a section,
   or switch back to the arrangement. kaiDAW knows nothing of what is drawn here.
+
+  Opened in a plain browser, the page keeps its own time and plays the song with
+  the sketch player (web/sketch.js), from the song `pulang serve` compiles for
+  players (/live/song). Drag along the bar ruler under the map to loop bars, click
+  it to play from a bar, Space to play and stop. Save the song in an editor and
+  the hub compiles it at once and says which parts and bars changed; the player
+  swaps them in at the next bar (or phrase, or pass of the loop) without stopping,
+  and the roll and staff light the notes as they sound. The loop, solo, mute and
+  where edits land are the session, kept by the hub (/live/session), so
+  `pulang play song.py --loop drop:hook` in a terminal moves this page too.
 -->
 <style>
   :root {
@@ -128,6 +138,46 @@
   body.showbefore .music { border-color:#e6e9ef; box-shadow:0 0 0 1px #e6e9ef; }
   body.showbefore .music::after { content:"before · as kept"; background:#e6e9ef; }
   body.busy .music .paper, body.busy #laneHost { opacity:.55; transition:opacity .2s; }
+  body.own.previewing .music::after { content:"preview · not playing yet"; }
+
+  /* ------------------------------------- the page's own transport (no kaiDAW) */
+  .own-only { display:none !important; }
+  body.own .own-only { display:inline-flex !important; }
+  #transportBar { align-items:center; gap:8px; white-space:nowrap; }
+  #transportBar label { display:inline-flex; align-items:center; gap:4px; }
+  #mapHead h1 { white-space:nowrap; }
+  #songInfo { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  body.own #mapHead .hint { display:none; }
+  #pos { min-width:120px; color:var(--ink); }
+  #loopInfo { color:var(--warm); }
+  #loopInfo .x { cursor:pointer; color:var(--dimmer); margin-left:4px; }
+  #liveInfo { font-size:11px; color:var(--dimmer); max-width:280px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #liveInfo.bad { color:var(--bad); cursor:help; }
+  body.own #blocks { height:118px; }
+  #ruler { position:absolute; left:0; right:0; top:98px; height:20px; cursor:col-resize; display:none;
+           background:var(--sunk); border:1px solid var(--line); border-radius:3px; user-select:none; }
+  body.own #ruler { display:block; }
+  #ruler svg { display:block; }
+  #laneHost rect.nt.on { stroke:#fff; stroke-width:2; filter:brightness(1.6); }
+  .paper g.pl, .paper g.pl * { fill:var(--warm) !important; stroke:var(--warm); }
+  #startHint { position:fixed; left:50%; top:46%; transform:translate(-50%,-50%); z-index:30; display:none;
+               background:var(--panel2); border:1px solid var(--warm); border-radius:8px; padding:14px 22px;
+               box-shadow:0 10px 40px rgba(0,0,0,.6); font-size:14px; cursor:pointer; }
+  #startHint.show { display:block; }
+  #toast { position:fixed; right:14px; bottom:58px; z-index:20; max-width:460px; pointer-events:none;
+           background:rgba(24,27,33,.96); border:1px solid var(--ok); color:#cfeedd; border-radius:6px;
+           padding:7px 12px; font-size:12px; opacity:0; transform:translateY(6px); transition:opacity .25s, transform .25s; }
+  #toast.show { opacity:1; transform:none; }
+  #toast.bad { border-color:var(--bad); color:#f1c0c0; white-space:pre-wrap; }
+  .pop { position:absolute; z-index:25; background:var(--panel); border:1px solid var(--line2); border-radius:6px;
+         box-shadow:0 10px 40px rgba(0,0,0,.6); padding:8px 10px; min-width:360px; max-height:70vh; overflow:auto; }
+  .pop table { border-collapse:collapse; width:100%; }
+  .pop td { padding:2px 6px; font-size:12px; }
+  .pop td.role { color:var(--dimmer); font-size:11px; }
+  .pop button.ms { font-size:11px; padding:0 6px; }
+  .pop button.ms.on.m { background:rgba(224,92,92,.25); border-color:var(--bad); }
+  .pop button.ms.on.s { background:rgba(232,161,58,.25); border-color:var(--warm); }
+  .pop select { font-size:11.5px; padding:0 4px; }
 
   /* ------------------------------------------------------------ the motif side */
   #side h3 { margin:2px 0 6px; font-size:12px; font-weight:600; }
@@ -166,11 +216,28 @@
     <h1 id="title">…</h1>
     <span class="dim" id="songInfo"></span>
     <span class="spacer"></span>
-    <span class="dimmer" style="font-size:11px">click a section · double-click to loop it</span>
+    <span id="transportBar" class="own-only">
+      <span id="pos" title="Where the player is, or starts from"></span>
+      <span id="loopInfo"></span>
+      <label class="dimmer" style="font-size:11px" title="Where a saved edit starts playing while the song plays">edits land
+        <select id="swapSel">
+          <option value="bar">next bar</option>
+          <option value="phrase">next phrase</option>
+          <option value="loop">next pass</option>
+          <option value="now">at once</option>
+        </select></label>
+      <button id="followBtn" title="Show the section that is playing (F)">follow</button>
+      <button id="mixBtn" title="Solo, mute, and each part's sketch sound">mix</button>
+      <span id="liveInfo"></span>
+    </span>
+    <span class="dimmer hint" style="font-size:11px">click a section · double-click to loop it</span>
     <button id="toArrange" title="Back to the arrangement (`)">arrange <kbd>`</kbd></button>
   </div>
-  <div id="blocks"><div id="activity"></div><div class="playhead" id="mapHead2"></div></div>
+  <div id="blocks"><div id="activity"></div><div id="ruler" title="Drag to loop bars · click to play from a bar · double-click to stop looping"></div><div class="playhead" id="mapHead2"></div></div>
 </section>
+<div id="mix" class="pop" hidden></div>
+<div id="startHint">▶ Click here or press Space to start the sketch player</div>
+<div id="toast"></div>
 
 <div id="work">
   <div id="main">
@@ -234,6 +301,7 @@
   <div id="actions"></div>
 </section>
 
+<script src="/web/sketch.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -254,7 +322,19 @@ const S = {
   phase: "loading", busy: 0,
   before: null, showBefore: false, keptTimer: null, dragging: false,
   epoch: 0,   // bumped when pending edits are dropped, so an answer already on its way is ignored
+  follow: true,   // show the section that is playing
 };
+
+// Outside kaiDAW the page keeps its own time: the sketch player plays the song as
+// the hub compiles it for players (/live/song), and the hub keeps the session.
+const player = inKaidaw ? null : new Sketch.Player();
+const PAGE = Math.random().toString(36).slice(2, 10);   // names this page's session changes
+const L = {
+  song: null, version: 0, rev: -1, sessionRev: -1, cue: null, session: null,
+  error: null, seconds: 0,
+  changed: null,     // {changes, at, landing}: what the last save changed, for the ruler
+};
+if (player) document.body.classList.add("own");
 
 // ------------------------------------------------------------------ talking
 //
@@ -367,7 +447,8 @@ window.addEventListener("message", (e) => {
 });
 
 // The song file changing under the page (an editor, fold, an agent) redraws it.
-setInterval(async () => {
+// Outside kaiDAW the hub says so itself (watchLive), the moment it has compiled.
+if (inKaidaw) setInterval(async () => {
   if (pumping || S.phase === "keeping") return;
   try {
     const h = await fetch("/compose/stamp").then((r) => r.json());
@@ -425,13 +506,13 @@ function renderState() {
   const reach = S.change?.tags?.length ?? 0;
   if (S.showBefore) { cls = "before"; text = shown() === S ? "fetching the song as kept…" : "showing the song as kept"; }
   else if (S.phase === "loading") { cls = "working"; text = "loading…"; }
-  else if (S.phase === "keeping") { cls = "working"; text = "keeping: compiling and sending to kaiDAW…"; }
+  else if (S.phase === "keeping") { cls = "working"; text = inKaidaw ? "keeping: compiling and sending to kaiDAW…" : "keeping: compiling…"; }
   else if (S.phase === "previewing" || (S.busy && S.pending.length)) { cls = "working"; text = "previewing…"; }
   else if (S.phase === "preview") {
     cls = "preview";
-    text = `preview · ${reach ? `reaches ${reach} section${reach === 1 ? "" : "s"}` : "sounds the same"} · not in kaiDAW yet`;
-  } else if (S.phase === "kept") { cls = "kept"; text = "kept · kaiDAW has it" + (inKaidaw ? " · B flips before/after" : ""); }
-  else { text = "as kept · what kaiDAW plays"; }
+    text = `preview · ${reach ? `reaches ${reach} section${reach === 1 ? "" : "s"}` : "sounds the same"} · ${inKaidaw ? "not in kaiDAW yet" : "not playing yet"}`;
+  } else if (S.phase === "kept") { cls = "kept"; text = (inKaidaw ? "kept · kaiDAW has it" : "kept · the player has it") + " · B flips before/after"; }
+  else { text = inKaidaw ? "as kept · what kaiDAW plays" : "as kept · what plays"; }
   if (S.error && S.phase !== "keeping") { cls = "bad"; text = S.error.split("\n").pop().slice(0, 90); }
   el.className = "state " + cls;
   el.title = S.error || text;
@@ -475,7 +556,7 @@ function renderMap() {
       + (usedIn.has(o.section) ? `<span class="uses" title="uses ${esc(motif.name)}"></span>` : "");
     b.title = `${o.tag} · bars ${o.firstBar}–${o.firstBar + o.bars - 1}${derived ? " · made from " + derived : ""}`
       + (reach.has(o.tag) ? ` · the preview changes ${reach.get(o.tag)} notes here` : "");
-    b.onclick = () => focusSection(o.tag);
+    b.onclick = () => focusByHand(o.tag);
     b.ondblclick = () => { focusSection(o.tag); loopSection(true); };
     box.appendChild(b);
   }
@@ -500,6 +581,7 @@ function renderMap() {
     }
   });
   renderTransport();
+  renderRuler();
 }
 
 // ------------------------------------------------------------------ section
@@ -526,7 +608,7 @@ function renderSection() {
   $("patternRow").style.display = cur?.pattern ? "" : "none";
   if (cur?.melody && document.activeElement !== $("phrase")) $("phrase").value = cur.melody.text;
   if (cur?.pattern) $("pattern").textContent = cur.pattern;
-  $("loopBtn").style.display = $("playBtn").style.display = inKaidaw ? "" : "none";
+
 }
 
 $("parts").addEventListener("click", (e) => {
@@ -540,7 +622,12 @@ $("nextSec").onclick = () => step(1);
 function step(d) {
   const i = form().findIndex((o) => o.tag === S.tag);
   const next = form()[i + d];
-  if (next) focusSection(next.tag);
+  if (next) focusByHand(next.tag);
+}
+/// A section chosen by hand: while the player plays, the view stops following it.
+function focusByHand(tag) {
+  if (player?.playing && S.follow) setFollow(false);
+  focusSection(tag);
 }
 function focusSection(tag, track) {
   S.tag = tag; S.chip = null;
@@ -1042,7 +1129,8 @@ function renderBar() {
     what.push(`<div class="sum">+${S.change.added} −${S.change.removed} notes in ${tags.length ? tags.map(esc).join(", ") : "no section (nothing sounds different)"}</div>`);
   }
   if (!S.pending.length && !S.error) {
-    what.push(`<div class="msg">${esc(S.message) || "Change a chip, a motif or a chord: it is drawn here first, framed in blue, and only reaches kaiDAW when you keep it."}</div>`);
+    what.push(`<div class="msg">${esc(S.message) || (inKaidaw ? "Change a chip, a motif or a chord: it is drawn here first, framed in blue, and only reaches kaiDAW when you keep it."
+      : "Change a chip, a motif or a chord: it is drawn here first, framed in blue, and plays once you keep it. Or edit the song file and save: the player swaps it in at the next bar.")}</div>`);
   }
   $("what").innerHTML = what.join("");
   $("what").querySelectorAll(".x").forEach((x) => {
@@ -1054,10 +1142,10 @@ function renderBar() {
   });
   const acts = [];
   if (S.pending.length) {
-    acts.push(`<button class="primary" id="apply" title="Send it to kaiDAW (Enter)">keep <kbd style="color:#06170b;border-color:#06170b">⏎</kbd></button>`);
+    acts.push(`<button class="primary" id="apply" title="${inKaidaw ? "Send it to kaiDAW" : "Keep it: the player plays it"} (Enter)">keep <kbd style="color:#06170b;border-color:#06170b">⏎</kbd></button>`);
     acts.push(`<button id="discard" title="Drop the preview (Esc)">drop <kbd>esc</kbd></button>`);
   } else if (S.ab) {
-    acts.push(`<span class="lbl">kaiDAW plays</span><span class="seg"><button id="abBefore" class="${S.ab === "before" ? "on" : ""}">before</button><button id="abAfter" class="${S.ab === "after" ? "on" : ""}">after</button></span><kbd>B</kbd>`);
+    acts.push(`<span class="lbl">${inKaidaw ? "kaiDAW plays" : "playing"}</span><span class="seg"><button id="abBefore" class="${S.ab === "before" ? "on" : ""}">before</button><button id="abAfter" class="${S.ab === "after" ? "on" : ""}">after</button></span><kbd>B</kbd>`);
   }
   $("actions").innerHTML = acts.join(" ");
   if ($("apply")) $("apply").onclick = keep;
@@ -1081,7 +1169,7 @@ async function doKeep() {
   try {
     const r = await post("/compose/apply", { pending: S.pending });
     S.stamp = JSON.stringify(r.stamp);
-    S.message = r.message + (inKaidaw ? "" : " — open this page from kaiDAW's compose mode to hear it");
+    S.message = inKaidaw ? r.message : r.message.replace(/ \(no kaiDAW connected[^)]*\)/, "") + " — the player swaps it in at the next " + SWAP_WORD[player.swap];
     S.pending = []; S.before = null;
     S.phase = "kept";
   } catch (e) {
@@ -1117,8 +1205,23 @@ async function doAb(side) {
 }
 
 // ------------------------------------------------------------------ transport
+//
+// Inside kaiDAW, kaiDAW keeps time: the page shows its transport and asks it to
+// play. In a plain browser the sketch player keeps time, and the hub keeps the
+// session (loop, where play starts, solo, mute, where edits land), so a terminal
+// running `pulang play` can move this page too.
+
+const SWAP_WORD = { bar: "bar", phrase: "phrase", loop: "pass of the loop", now: "moment" };
+
+/// The transport as the page draws it: {playing, looping, loopFrom, loopTo}.
+function transport() {
+  if (!player) return S.transport;
+  const l = player.loop;
+  return { playing: player.playing, looping: !!l, loopFrom: l ? l[0] : 0, loopTo: l ? l[1] : 0 };
+}
 
 function tickNow() {
+  if (player) return L.song ? player.tickNow() : null;
   const t = S.transport;
   if (!t) return null;
   if (!t.playing) return t.position;
@@ -1128,15 +1231,323 @@ function tickNow() {
   if (t.looping && span > 0 && tick > t.loopTo) tick = t.loopFrom + ((tick - t.loopFrom) % span);
   return tick;
 }
+
 function renderTransport() {
-  const t = S.transport;
+  const t = transport();
   $("playBtn").textContent = t?.playing ? "■ stop" : "▶ play";
   if (S.section && t) {
     const o = occ(S.tag);
     const looping = t.looping && o && Math.abs(t.loopFrom - o.start * PPQ) < 1 && Math.abs(t.loopTo - (o.start + o.bars * o.beatsPerBar) * PPQ) < 1;
     $("loopBtn").classList.toggle("on", !!looping);
   }
+  if (!player) return;
+  const loop = player.loop;
+  $("loopInfo").innerHTML = loop && L.song ? `⟲ ${esc(barsText(loop[0], loop[1]))}<span class="x" title="Stop looping (Shift+L)">✕</span>` : "";
+  const x = $("loopInfo").querySelector(".x");
+  if (x) x.onclick = () => setLoop(null);
+  $("followBtn").classList.toggle("on", S.follow);
+  $("swapSel").value = player.swap;
 }
+
+// -- bars, as the hub's song has them
+
+const barStarts = () => L.song?.bars ?? [];
+function barIndex(tick) {
+  const bars = barStarts();
+  let lo = 0, hi = bars.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bars[mid] <= tick) lo = mid; else hi = mid - 1; }
+  return Math.max(0, lo);
+}
+const barEnd = (i) => (i + 1 < barStarts().length ? barStarts()[i + 1] : L.song.end);
+function barsText(from, to) {
+  const a = barIndex(from) + 1, b = barIndex(Math.max(from, to - 1)) + 1;
+  return a === b ? `bar ${a}` : `bars ${a}–${b}`;
+}
+function posText(tick) {
+  if (!L.song) return "";
+  const i = barIndex(tick);
+  const beat = (tick - barStarts()[i]) / PPQ;
+  return `bar ${i + 1} · beat ${Math.floor(beat) + 1}`;
+}
+
+// -- the player's own transport
+
+/// Make the audio, from a click or a key: browsers start sound only for a person.
+function unlock() {
+  if (!player) return;
+  player.unlock();
+  if (player.ctx && !player.ctx.onstatechange) player.ctx.onstatechange = () => showStartHint();
+  showStartHint();
+}
+function showStartHint() {
+  $("startHint").classList.toggle("show", !!player?.playing && !player.running);
+}
+document.addEventListener("pointerdown", () => { if (player?.ctx && !player.running) unlock(); }, true);
+
+function pushSession(changes) {
+  if (!player) return;
+  fetch("/live/session", { method: "POST", headers: { "content-type": "application/json" },
+                           body: JSON.stringify({ by: PAGE, ...changes }) }).catch(() => {});
+}
+
+function startPlay(at, until) {
+  if (!player || !L.song) return;
+  unlock();
+  player.until = until ?? null;
+  player.start(at ?? player.position);
+  showStartHint();
+  renderTransport();
+}
+function stopPlay() {
+  if (!player) return;
+  player.stop();
+  showStartHint();
+  renderTransport();
+}
+function playToggle() {
+  if (!player) { toKaidaw({ kind: "transport", action: "toggle" }); return; }
+  if (player.playing) stopPlay();
+  else { startPlay(); pushSession({ playing: true, at: player.startedAt }); }
+}
+/// Play from a tick, looping or not as the loop is.
+function playFrom(tick) {
+  startPlay(tick);
+  pushSession({ playing: true, at: tick });
+}
+/// Loop a stretch (null stops looping); `play` starts it from its first bar.
+function setLoop(range, play) {
+  if (!player) {
+    if (range) toKaidaw({ kind: "loop", from: range[0], to: range[1], play: !!play });
+    else toKaidaw({ kind: "loop", enabled: false });
+    return;
+  }
+  player.setLoop(range ? range[0] : null, range ? range[1] : null);
+  if (range && (play || (player.playing && (player.cursor < range[0] || player.cursor >= range[1])))) {
+    startPlay(range[0]);
+    pushSession({ loop: range, playing: true, at: range[0] });
+  } else pushSession({ loop: range });
+  renderTransport(); renderRuler();
+}
+function setFollow(on) {
+  S.follow = on;
+  pushSession({ follow: on });
+  renderTransport();
+}
+function setSwap(swap) {
+  if (!player) return;
+  player.swap = swap;
+  pushSession({ swap });
+  renderTransport();
+}
+
+function loopSection(play) {
+  const o = occ(S.tag);
+  if (!o) return;
+  setLoop([o.start * PPQ, (o.start + o.bars * o.beatsPerBar) * PPQ], play);
+}
+$("loopBtn").onclick = () => {
+  const on = $("loopBtn").classList.contains("on");
+  if (on) setLoop(null); else loopSection(true);
+};
+$("playBtn").onclick = playToggle;
+$("toArrange").onclick = () => toKaidaw({ kind: "mode", mode: "arrange" });
+if (!inKaidaw) $("toArrange").style.display = "none";
+$("followBtn").onclick = () => setFollow(!S.follow);
+$("swapSel").onchange = (e) => setSwap(e.target.value);
+$("startHint").onclick = () => unlock();
+
+/// The session, as the hub has it. A change this page made is already in effect;
+/// one made elsewhere (`pulang play`, another window) is applied.
+function applySession(s, first) {
+  L.session = s;
+  const elsewhere = s.by !== PAGE;
+  if (!elsewhere && !first) return;
+  player.swap = s.swap;
+  S.follow = s.follow;
+  player.setMix(s.mute, s.solo);
+  player.setLoop(s.loop ? s.loop[0] : null, s.loop ? s.loop[1] : null);
+  const cued = L.cue !== null && s.cue !== L.cue;
+  L.cue = s.cue;
+  if (first) {
+    player.position = s.at || 0;
+    // A terminal asked for this page to play before it was open
+    if (s.playing && s.by === "cli") startPlay(s.at, s.until);
+  } else if (cued && s.playing) startPlay(s.at, s.until);
+  else if (!s.playing && player.playing) stopPlay();
+  renderTransport(); renderRuler(); renderMix();
+}
+
+// -- the song as players have it, and what each save changed
+
+async function watchLive() {
+  const sketch = await fetch("/live/sketch").then((r) => r.json()).catch(() => ({ parts: {} }));
+  player.sounds = sketch.parts || {};
+  for (;;) {
+    let w;
+    try { w = await fetch(`/live/watch?rev=${L.rev}&timeout=25&id=${PAGE}`).then((r) => r.json()); }
+    catch { await new Promise((ok) => setTimeout(ok, 1500)); continue; }
+    const first = L.rev === -1;
+    L.rev = w.rev;
+    const broke = w.error && w.error !== L.error;
+    L.error = w.error; L.seconds = w.seconds;
+    if (w.version && w.version !== L.version) await loadLive();
+    if (w.session.rev !== L.sessionRev) { L.sessionRev = w.session.rev; applySession(w.session, first); }
+    if (broke && !first) toast("The song does not compile; the last version keeps playing.\n" + w.error.trim().split("\n").pop(), true);
+    renderLive();
+  }
+}
+
+async function loadLive() {
+  let r;
+  try { r = await fetch(`/live/song?since=${L.version}`).then((x) => x.json()); } catch { return; }
+  if (!r.song) return;
+  const first = !L.song;
+  L.version = r.version; L.song = r.song;
+  const landing = player.load(r.song, r.changes);
+  if (first) { player.applyMix(); renderRuler(); renderTransport(); return; }
+  const changes = r.changes ?? [];
+  L.changed = { changes: r.changes, at: performance.now(), landing };
+  if (r.changes && !changes.length) toast(`Saved · ${L.seconds.toFixed(1)} s · nothing sounds different`);
+  else {
+    const where = !player.playing || landing === null ? "" : ` · plays from bar ${barIndex(landing) + 1}`;
+    toast(`${r.summary || "the whole song"} changed${where} · compiled in ${L.seconds.toFixed(1)} s`);
+  }
+  renderRuler();
+  if (!pumping && S.phase !== "keeping") refresh();
+}
+
+player?.on("swap", () => { if (L.changed) L.changed.landing = null; renderRuler(); });
+// Playing stopped (by hand, at the song's end, or after a stretch played once): tell the hub
+let wasPlaying = false;
+player?.on("state", (st) => {
+  renderTransport(); showStartHint();
+  if (wasPlaying && !st.playing) pushSession({ playing: false });
+  wasPlaying = st.playing;
+});
+
+function renderLive() {
+  const el = $("liveInfo");
+  if (!player) return;
+  el.classList.toggle("bad", !!L.error);
+  el.textContent = L.error ? "⚠ the song does not compile: the last version plays" : L.song ? `compiled in ${L.seconds.toFixed(1)} s` : "compiling…";
+  el.title = L.error || "The hub compiles the song as soon as it is saved";
+}
+
+let toastTimer;
+function toast(text, bad) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.toggle("bad", !!bad);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), bad ? 7000 : 3500);
+}
+
+// -- the bar ruler: drag to loop, click to play from a bar
+
+function renderRuler() {
+  const box = $("ruler");
+  if (!player || !L.song || !S.song) { box.innerHTML = ""; return; }
+  const W = box.clientWidth, H = 18, end = Math.max(L.song.end, 1);
+  const x = (tick) => (tick / end) * W;
+  const bars = barStarts();
+  const every = [1, 2, 4, 8, 16, 32].find((k) => (W / bars.length) * k >= 26) ?? 64;
+  const out = [`<svg width="${W}" height="${H}">`];
+  const ch = L.changed;
+  if (ch && (performance.now() - ch.at < 4000 || ch.landing !== null)) {
+    const fresh = ch.landing === null;
+    for (const c of ch.changes ?? [{ bars: [[1, bars.length]] }]) for (const [first, last] of c.bars) {
+      const a = bars[first - 1] ?? 0, b = last < bars.length ? bars[last] : end;
+      out.push(`<rect x="${x(a)}" y="0" width="${Math.max(2, x(b) - x(a))}" height="${H}" fill="${fresh ? "rgba(63,174,90,.45)" : "rgba(63,174,90,.2)"}"><title>${esc(c.part ?? "everything")} changed</title></rect>`);
+    }
+    if (ch.landing !== null && ch.landing !== undefined) out.push(`<path d="M${x(ch.landing) - 4},0 L${x(ch.landing) + 4},0 L${x(ch.landing)},6 Z" fill="var(--ok)"><title>the change plays from here</title></path>`);
+  }
+  const loop = drag ? [bars[Math.min(drag.a, drag.b)], barEnd(Math.max(drag.a, drag.b))] : player.loop;
+  if (loop) out.push(`<rect x="${x(loop[0])}" y="0" width="${Math.max(2, x(loop[1]) - x(loop[0]))}" height="${H}" fill="rgba(232,161,58,.28)" stroke="var(--warm)"/>`);
+  bars.forEach((b, i) => {
+    const big = i % every === 0;
+    out.push(`<line x1="${x(b)}" x2="${x(b)}" y1="${big ? 0 : H - 5}" y2="${H}" stroke="${big ? "#5f6779" : "#333a48"}"/>`);
+    if (big) out.push(`<text x="${x(b) + 2}" y="11" font-size="9.5" fill="#8b93a7">${i + 1}</text>`);
+  });
+  for (const o of L.song.form) for (const m of o.marks) {
+    out.push(`<text x="${x(m.from) + 2}" y="${H - 2}" font-size="9" fill="var(--violet)">${esc(m.name)}<title>${esc(o.tag)}:${esc(m.name)} · bars ${m.first}–${m.last} of ${esc(o.section)}</title></text>`);
+  }
+  out.push(`</svg>`);
+  box.innerHTML = out.join("");
+}
+
+let drag = null;
+function rulerBar(e) {
+  const r = $("ruler").getBoundingClientRect();
+  return barIndex(((e.clientX - r.left) / r.width) * L.song.end);
+}
+$("ruler").addEventListener("pointerdown", (e) => {
+  if (!L.song || e.button !== 0) return;
+  unlock();
+  drag = { a: rulerBar(e), b: rulerBar(e) };
+  $("ruler").setPointerCapture(e.pointerId);
+});
+$("ruler").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const b = rulerBar(e);
+  if (b !== drag.b) { drag.b = b; renderRuler(); }
+});
+$("ruler").addEventListener("pointerup", () => {
+  if (!drag) return;
+  const { a, b } = drag;
+  drag = null;
+  if (a === b) playFrom(barStarts()[a]);
+  else setLoop([barStarts()[Math.min(a, b)], barEnd(Math.max(a, b))], true);
+  renderRuler();
+});
+$("ruler").addEventListener("dblclick", () => setLoop(null));
+
+// -- solo, mute and sketch sounds
+
+function renderMix() {
+  const box = $("mix");
+  if (!player || box.hidden || !L.song) return;
+  const order = (S.song?.tracks ?? []).map((t) => t.name).filter((n) => L.song.parts[n]);
+  for (const n of Object.keys(L.song.parts)) if (!order.includes(n)) order.push(n);
+  const rows = order.map((name) => {
+    const p = L.song.parts[name];
+    const auto = Sketch.defaultSound(name, p.role);
+    const chosen = player.sounds[name] || "";
+    const opts = [`<option value="">${esc(auto)} (by role)</option>`, ...Sketch.SOUNDS.map((x) => `<option value="${x}"${x === chosen ? " selected" : ""}>${x}</option>`)];
+    return `<tr><td>${esc(name)}</td><td class="role">${esc(p.role)}</td>`
+      + `<td><button class="ms m${player.mute.has(name) ? " on" : ""}" data-m="${esc(name)}" title="Mute">M</button> `
+      + `<button class="ms s${player.solo.has(name) ? " on" : ""}" data-s="${esc(name)}" title="Solo">S</button></td>`
+      + `<td><select data-sound="${esc(name)}">${opts.join("")}</select></td></tr>`;
+  });
+  box.innerHTML = `<div class="lbl" style="margin-bottom:4px">mix · the sketch player's sounds, kept in the song's sketch.json</div><table>${rows.join("")}</table>`;
+  box.querySelectorAll("button[data-m]").forEach((b) => b.onclick = () => toggleIn("mute", b.dataset.m));
+  box.querySelectorAll("button[data-s]").forEach((b) => b.onclick = () => toggleIn("solo", b.dataset.s));
+  box.querySelectorAll("select[data-sound]").forEach((sel) => sel.onchange = async () => {
+    const part = sel.dataset.sound, sound = sel.value;
+    if (sound) player.sounds[part] = sound; else delete player.sounds[part];
+    await fetch("/live/sketch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ part, sound: sound || null }) }).catch(() => {});
+  });
+}
+function toggleIn(field, name) {
+  const set = new Set(player[field]);
+  if (set.has(name)) set.delete(name); else set.add(name);
+  if (field === "mute") player.setMix([...set], [...player.solo]); else player.setMix([...player.mute], [...set]);
+  pushSession({ [field]: [...set] });
+  renderMix();
+}
+$("mixBtn").onclick = () => {
+  const box = $("mix");
+  box.hidden = !box.hidden;
+  $("mixBtn").classList.toggle("on", !box.hidden);
+  const r = $("mixBtn").getBoundingClientRect();
+  box.style.top = r.bottom + 6 + "px";
+  box.style.left = Math.max(8, Math.min(window.innerWidth - 420, r.left - 160)) + "px";
+  renderMix();
+};
+
+// -- the playhead, following, and the notes that sound
+
+let lastFollow = 0, lit = new Set(), lastPos = "";
 function frame() {
   requestAnimationFrame(frame);
   const tick = tickNow();
@@ -1144,31 +1555,45 @@ function frame() {
   if (tick === null || !S.song) { head.style.display = "none"; return; }
   const total = form().reduce((m, o) => Math.max(m, o.start + o.bars * o.beatsPerBar), 0) || 1;
   const beat = tick / PPQ;
-  head.style.display = "";
+  head.style.display = "block";   // the stylesheet hides it until there is a transport
   head.style.left = (beat / total) * $("blocks").clientWidth + "px";
+  const playing = transport()?.playing;
+  if (player) {
+    const pos = posText(tick);
+    if (pos !== lastPos) { $("pos").textContent = (playing ? "▶ " : "") + pos; lastPos = pos; }
+    // Follow the section that is playing, unless a gesture is under way
+    if (playing && S.follow && !S.pending.length && !pumping && performance.now() - lastFollow > 400
+        && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "")) {
+      const here = form().find((f) => beat >= f.start && beat < f.start + f.bars * f.beatsPerBar);
+      if (here && here.tag !== S.tag) { lastFollow = performance.now(); focusSection(here.tag); }
+    }
+  }
   const rh = document.getElementById("rollHead");
   const o = occ(S.tag);
+  const local = o ? beat - o.start : -1;
   if (rh && o && S.laneX) {
-    const local = beat - o.start;
     const show = local >= 0 && local <= S.laneX.len;
     rh.style.display = show ? "" : "none";
     if (show) { const x = S.laneX.X(local); rh.setAttribute("x1", x); rh.setAttribute("x2", x); }
   }
+  // Light the notes sounding now, in the roll and on the staff
+  const now = new Set();
+  if (playing && o && !S.showBefore) {
+    for (const n of part(S.track)?.notes ?? []) if (n.s <= local && local < n.s + n.d) now.add(n.id);
+  }
+  if (now.size !== lit.size || [...now].some((id) => !lit.has(id))) {
+    document.querySelectorAll("#laneHost rect.nt.on").forEach((r) => r.classList.remove("on"));
+    document.querySelectorAll("#staff g.pl").forEach((g) => g.classList.remove("pl"));
+    for (const id of now) {
+      document.querySelector(`#laneHost rect.nt[data-id="${CSS.escape(id)}"]`)?.classList.add("on");
+      const svgId = S.locToSvg?.[id];
+      if (svgId) document.getElementById(svgId)?.classList.add("pl");
+    }
+    lit = now;
+  }
 }
 requestAnimationFrame(frame);
-
-function loopSection(play) {
-  const o = occ(S.tag);
-  if (!o) return;
-  toKaidaw({ kind: "loop", from: o.start * PPQ, to: (o.start + o.bars * o.beatsPerBar) * PPQ, play: !!play });
-}
-$("loopBtn").onclick = () => {
-  const on = $("loopBtn").classList.contains("on");
-  if (on) toKaidaw({ kind: "loop", enabled: false }); else loopSection(true);
-};
-$("playBtn").onclick = () => toKaidaw({ kind: "transport", action: "toggle" });
-$("toArrange").onclick = () => toKaidaw({ kind: "mode", mode: "arrange" });
-if (!inKaidaw) $("toArrange").style.display = "none";
+setInterval(() => { if (L.changed) renderRuler(); }, 500);
 
 // ------------------------------------------------------------------ keys
 
@@ -1176,7 +1601,7 @@ document.addEventListener("keydown", (e) => {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === "\\") { e.preventDefault(); if (!e.repeat) showBefore(true); return; }
   if (e.key === "`") { e.preventDefault(); toKaidaw({ kind: "mode", mode: "arrange" }); return; }
-  if (e.code === "Space") { e.preventDefault(); toKaidaw({ kind: "transport", action: "toggle" }); return; }
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) playToggle(); return; }
   if (e.key === "Enter" && (S.pending.length || pumping)) { e.preventDefault(); keep(); return; }
   if (e.key === "Escape") {
     if (S.pending.length || pumping) discard(); else { S.chip = null; S.msel = null; renderLanes(); drawGrid(); }
@@ -1185,7 +1610,9 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "b" || e.key === "B") && S.ab && !S.pending.length && !e.repeat) { ab(S.ab === "after" ? "before" : "after"); return; }
   if (e.key === "[") { step(-1); return; }
   if (e.key === "]") { step(1); return; }
+  if (e.key === "L" && player) { setLoop(null); return; }
   if ((e.key === "l" || e.key === "L") && !e.ctrlKey && !e.metaKey) { $("loopBtn").click(); return; }
+  if ((e.key === "f" || e.key === "F") && player && !e.ctrlKey && !e.metaKey) { setFollow(!S.follow); return; }
   if (S.showBefore) return;
   if (S.focus === "motif" && motifKey(e)) return;
   if (S.focus === "chip" && S.chip !== null) {
@@ -1223,6 +1650,13 @@ window.addEventListener("resize", () => {
 
 toKaidaw({ kind: "hello" });
 refresh();
+if (player) {
+  watchLive();
+  // A page closed while playing leaves nothing playing: say so, so a terminal knows
+  window.addEventListener("pagehide", () => {
+    if (player.playing) navigator.sendBeacon("/live/session", JSON.stringify({ by: PAGE, playing: false }));
+  });
+}
 </script>
 </body>
 </html>

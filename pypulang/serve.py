@@ -12,6 +12,14 @@ pick from, and folding the edits into the song's source.
 It also serves the compose view, kaiDAW's full-screen mode for writing above the
 notes: a page at /compose that asks for the song as JSON, previews an edit before
 it is kept, and flips between before and after once it is (see `pypulang.compose`).
+Opened in a plain browser, the same page plays the song itself with the sketch
+player (web/sketch.js): loop a stretch, save the song in an editor, and hear the
+change on the next pass (docs/projections.md).
+
+For players it is the hub: /live/song is the compiled song every player reads,
+/live/watch says when it or the session changed, /live/session is the listening
+state (loop, play from, solo, mute, where edits land), and /live/sketch the sketch
+player's sounds. The song is compiled as soon as it is saved.
 
 An edit is kept in the song's overrides at the level it was made, then the song is
 recompiled and pushed, so kaiDAW shows the result a moment later. Nothing here is
@@ -47,6 +55,7 @@ from pypulang.live import LiveSong
 from pypulang.motifs import parse_motif, parse_phrase
 from pypulang.panel import Lines, agent_html, fold_html, runs_html, song_html
 from pypulang.patterns import PATTERN_REGISTRY
+from pypulang.session import SKETCH_SOUNDS, describe, resolve
 from pypulang.songfile import load_song
 from pypulang.variations import SOURCE, sites, song_edits
 
@@ -71,8 +80,6 @@ class Companion:
         self._read_at: dict[str, tuple[float, ...]] = {}
         self._folding: tuple[tuple[float, ...], str] | None = None
         self.agent = Agent(self.path, on_done=self._agent_done)
-        # The parts as a puLang plugin in a DAW plays them (see pypulang/live.py)
-        self.live = LiveSong(self.path)
         # Compiles for the compose view, by the song file's time and the edits applied
         self._compiled: OrderedDict[tuple[Any, ...], CompileResult] = OrderedDict()
         self._running: dict[tuple[Any, ...], threading.Event] = {}
@@ -80,6 +87,9 @@ class Companion:
         self._generation = 0  # previews made, so a background compile can tell it is stale
         # The overrides file before and after the last edit applied from the compose view
         self._ab: dict[str, Any] | None = None
+        # The song as players play it (see pypulang/live.py), compiled through the same
+        # cache as the compose view, so a save is compiled once for both
+        self.live = LiveSong(self.path, compile=lambda: self._compile(self._saved_edits(), "daw"))
 
     def _files_stamp(self) -> tuple[float, ...]:
         files = [
@@ -966,11 +976,34 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/live/part":
                 self._json(self.companion.live.part(query.get("name", "")))
             elif url.path == "/live/song":
-                self._json(self.companion.live.current())
+                since = query.get("since")
+                self._json(self.companion.live.current(int(since) if since else None))
+            elif url.path == "/live/watch":
+                live = self.companion.live
+                rev = int(query.get("rev", "-1"))
+                timeout = min(60.0, float(query.get("timeout", "20")))
+                self._json(live.wait(rev, timeout, query.get("id", "")))
+            elif url.path == "/live/session":
+                self._json(self.companion.live.session.get())
+            elif url.path == "/live/sketch":
+                self._json(
+                    {"parts": self.companion.live.session.sketch(), "sounds": list(SKETCH_SOUNDS)}
+                )
+            elif url.path == "/live/resolve":
+                self._json(self._resolve(query.get("spec", "")))
+            elif url.path.startswith("/web/"):
+                self._static(url.path[len("/web/") :])
             elif url.path == "/health":
                 self._send(
                     200,
-                    json.dumps({"ok": True, "song": str(self.companion.path)}),
+                    json.dumps(
+                        {
+                            "ok": True,
+                            "song": str(self.companion.path),
+                            "file": str(self.companion.path.resolve()),
+                            "listeners": self.companion.live.listeners(),
+                        }
+                    ),
                     "application/json",
                 )
             else:
@@ -981,6 +1014,27 @@ class _Handler(BaseHTTPRequestHandler):
     def _json(self, data: Any, status: int = 200) -> None:
         self._send(status, json.dumps(data, default=str), "application/json")
 
+    def _static(self, name: str) -> None:
+        """A script or style the pages load, from pypulang/web and nowhere else."""
+        kinds = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+        web = Path(__file__).parent / "web"
+        file = (web / name).resolve()
+        if file.parent != web.resolve() or file.suffix not in kinds or not file.is_file():
+            self._send(404, "not found", "text/plain")
+            return
+        self._send(200, file.read_text(), kinds[file.suffix])
+
+    def _resolve(self, spec: str) -> dict[str, Any]:
+        """A stretch of the song by name ("drop:hook", "5-8"), as ticks and bars."""
+        song = self.companion.live.current()["song"]
+        if song is None:
+            return {"error": "The song has not compiled yet"}
+        try:
+            start, end = resolve(spec, song)
+        except ValueError as problem:
+            return {"error": str(problem)}
+        return {"from": start, "to": end, "bars": describe(song, start, end)}
+
     def do_POST(self) -> None:
         length = int(self.headers.get("content-length", 0))
         raw = self.rfile.read(length).decode()
@@ -989,6 +1043,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(self.companion.live.pull(json.loads(raw or "{}")))
             except Exception:  # noqa: BLE001 — the plugin shows what broke
                 self._json({"ok": False, "error": traceback.format_exc(limit=4)}, 500)
+            return
+        if self.path in ("/live/session", "/live/sketch"):
+            try:
+                body = json.loads(raw or "{}")
+                live = self.companion.live
+                if self.path == "/live/session":
+                    by = str(body.pop("by", ""))
+                    self._json(live.set_session(body, by))
+                else:
+                    self._json({"parts": live.set_sketch(str(body["part"]), body.get("sound"))})
+            except (ValueError, KeyError, TypeError) as problem:
+                self._json({"error": str(problem)}, 400)
             return
         if self.path.startswith("/compose/"):
             try:
@@ -1040,10 +1106,22 @@ class _Handler(BaseHTTPRequestHandler):
 
 def serve(song: str | Path, client: KaidawClient | None, listen: int = DEFAULT_LISTEN) -> None:
     """Serve the page until interrupted."""
-    handler = type("Handler", (_Handler,), {"companion": Companion(song, client)})
-    server = ThreadingHTTPServer(("127.0.0.1", listen), handler)
+    server = make_server(song, client, listen)
     print(f"puLang source panel on http://127.0.0.1:{listen} — set it in kaiDAW's source tab")
+    print(f"Compose and listen in a browser: http://127.0.0.1:{listen}/compose")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+def make_server(
+    song: str | Path, client: KaidawClient | None, listen: int = DEFAULT_LISTEN
+) -> ThreadingHTTPServer:
+    """The server, bound and watching the song, but not yet serving."""
+    companion = Companion(song, client)
+    handler = type("Handler", (_Handler,), {"companion": companion})
+    server = ThreadingHTTPServer(("127.0.0.1", listen), handler)
+    server.companion = companion  # type: ignore[attr-defined]
+    companion.live.watch()
+    return server

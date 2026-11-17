@@ -693,6 +693,9 @@ class Section:
         curves: Parameter automation during this section
         derived_from: The section this one was made from (`transform`), which
             edits to that section follow into
+        marks: Rehearsal marks: a name for a stretch of bars, first and last
+            counted from 1, which players loop and play from by name
+        phrases: Phrase lengths in bars; one length repeats through the section
     """
 
     name: str
@@ -707,6 +710,8 @@ class Section:
     tempo: float | None = None
     tempo_changes: list[TempoChange] = field(default_factory=list)
     derived_from: str | None = None
+    marks: dict[str, tuple[int, int]] = field(default_factory=dict)
+    phrases: list[int] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
